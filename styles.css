@@ -74,6 +74,12 @@ ul { margin: 8px 0 0; padding-left: 18px; }
   inset: 0;
   overflow: hidden;
   pointer-events: none;
+  opacity: 0;                        /* faded in by script.js once the first frame is drawn */
+  transition: opacity 0.6s ease;
+}
+
+#stage.ready {
+  opacity: 1;
 }
 
 #stars,
@@ -112,8 +118,20 @@ ul { margin: 8px 0 0; padding-left: 18px; }
 
 #boy {
   position: absolute;
-  background-repeat: no-repeat;
   transform-origin: 50% 100%;
+  will-change: transform;
+}
+
+/* One layer per sprite sheet. Hidden layers stay decoded, so switching never flashes. */
+#boy .layer {
+  position: absolute;
+  inset: 0;
+  background-repeat: no-repeat;
+  opacity: 0;
+}
+
+#boy .layer.on {
+  opacity: 1;
 }
 
 /* Invisible button over the runner, so a click makes him say hi */

@@ -26,7 +26,6 @@
     run:   { file: 'run.webp',   cols: 4,  rows: 3 },
     dive:  { file: 'dive.webp',  cols: 10, rows: 6 },
     greet: { file: 'greet.webp', cols: 8,  rows: 6 },
-    skid:  { file: 'skid.png',   cols: 8,  rows: 1 },
     tired: { file: 'tired.png',  cols: 8,  rows: 1 },
   };
 
@@ -47,7 +46,6 @@
   /** One-off actions: which frames to show and how long each stays (ms). */
   const CLIPS = {
     land:  { sheet: 'dive',  frames: range(25, 26), durations: repeat(50, 26) },
-    skid:  { sheet: 'skid',  frames: range(0, 8),   durations: [60, 90, 220, 130, 110, 110, 130, 160] },
     tired: { sheet: 'tired', frames: range(0, 4),   durations: [200, 350, 450, 450] },
     greet: { sheet: 'greet', frames: range(0, 45),  durations: repeat(83, 45) },
   };
@@ -57,8 +55,7 @@
     runLagPx: 70,                     // or while the page is still catching up with the scroll
     minSpeedPx: 0.6,                  // slower than this counts as standing still
     turnSpeedPx: 1.5,                 // faster than this flips the runner's direction
-    skidAfterMs: 900,                 // run at least this long to skid when stopping
-    tiredAfterMs: 4000,               // run at least this long to also catch his breath
+    tiredAfterMs: 4000,               // run at least this long and he catches his breath
     coastMs: 380,                     // legs slow down before he stops
     greetingMs: 3900,                 // how long the greeting counts as playing
     greetingBubbleMs: 6500,
@@ -111,6 +108,17 @@
   const skyCtx = dom.starsCanvas.getContext('2d');
   const fxCtx = dom.fxCanvas.getContext('2d');
   const reducedMotion = matchMedia('(prefers-reduced-motion: reduce)').matches;
+
+  /** One layer per sprite sheet, all loaded up front. Only the current one is visible. */
+  const layers = {};
+  for (const [name, { file, cols, rows }] of Object.entries(SPRITES)) {
+    const layer = document.createElement('div');
+    layer.className = 'layer';
+    layer.style.backgroundImage = `url(${file})`;
+    layer.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
+    dom.boy.append(layer);
+    layers[name] = layer;
+  }
 
   /** Window-dependent sizes, filled in by resize(). */
   const view = { width: 0, height: 0, phone: false, boyHeight: 0, globeRadius: 0 };
@@ -212,22 +220,22 @@
 
   /** Shows one frame of a sprite sheet on the runner. */
   function showFrame(sheet, index) {
-    const { file, cols, rows } = SPRITES[sheet];
+    const { cols, rows } = SPRITES[sheet];
     const changed = sheet !== state.sheet || index !== state.shownFrame;
 
-    // A tiny squash on each new drawing, except in sheets that are already smooth.
-    const smoothSheets = ['run', 'dive', 'idle', 'greet'];
-    if (changed && !smoothSheets.includes(sheet)) state.popAt = performance.now();
+    // The tired sheet has few drawings, so each one gets a tiny squash to feel softer.
+    if (changed && sheet === 'tired') state.popAt = performance.now();
     state.shownFrame = index;
 
+    // Switching sheets only changes which layer is visible, so there is never a blank frame.
     if (sheet !== state.sheet) {
+      layers[sheet].classList.add('on');
+      if (state.sheet) layers[state.sheet].classList.remove('on');
       state.sheet = sheet;
-      dom.boy.style.backgroundImage = `url(${file})`;
-      dom.boy.style.backgroundSize = `${cols * 100}% ${rows * 100}%`;
     }
     const x = ((index % cols) / (cols - 1)) * 100;
     const y = rows > 1 ? (Math.floor(index / cols) / (rows - 1)) * 100 : 0;
-    dom.boy.style.backgroundPosition = `${x}% ${y}%`;
+    layers[sheet].style.backgroundPosition = `${x}% ${y}%`;
   }
 
   /* ======================================================================
@@ -279,13 +287,11 @@
     dom.bubble.hidden = true;
   }
 
-  /** After a real run, skid; after a long one, also catch his breath. */
+  /** After a long run he catches his breath. Short runs just coast to a stop. */
   function playStopClips(now) {
     const ranMs = now - state.runStart - TIMING.runHoldMs;
     state.runStart = null;
-    if (reducedMotion) return;
-    if (ranMs > TIMING.tiredAfterMs) playClips(now, 'skid', 'tired');
-    else if (ranMs > TIMING.skidAfterMs) playClips(now, 'skid');
+    if (!reducedMotion && ranMs > TIMING.tiredAfterMs) playClips(now, 'tired');
   }
 
   /** Greets the visitor once he is standing on the Home section. */
@@ -619,12 +625,11 @@
         addDust(x, y, h, 0.1, 2);
         state.puffAt = now + 90;
       }
-      if (state.wasRunning && !running) addDust(x, y, h, 0.35, 12);   // skid when he stops
+      if (state.wasRunning && !running) addDust(x, y, h, 0.3, 4);    // a small puff when he stops
       state.wasRunning = running;
 
       const clip = state.queue[0];
       if (clip && clip.sheet === 'tired' && now - state.clipAt < 1400 && Math.random() < dt * 9) addSweat(x, y, h);
-      if (clip && clip.sheet === 'skid' && now - state.clipAt < 480) addDust(x, y, h, 0.5, 1);
       if (grounded && !state.wasDown) addLandingBurst(x, y, view.boyHeight);
 
       drawDust(dt, h);
@@ -707,8 +712,14 @@
     dom.hit.addEventListener('click', onRunnerClick);
 
     preloadImages().then(() => {
-      state.last = performance.now();
-      requestAnimationFrame(frame);
+      // Start from the real scroll position (browsers restore it on reload), draw one
+      // complete frame, and only then fade the scene in. Nothing appears half-placed.
+      const now = performance.now();
+      state.pos = scrollY;
+      state.landed = state.wasDown = scrollY > view.height * 0.9;
+      state.last = now;
+      frame(now);
+      requestAnimationFrame(() => dom.stage.classList.add('ready'));
     });
   }
 
